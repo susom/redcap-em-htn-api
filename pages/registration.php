@@ -321,31 +321,14 @@ $(document).ready(function(e){
                 data: { 'action': 'check_provider_email', 'provider_email': email },
                 dataType: 'json',
                 success: function(response) {
-                    if(response.length) { // If the response is not empty
-                        response = response[0];
-
-                        // Update UI based on the response
-                        let verification_ts         = response['verification_ts'];
-                        let provider_consent_date   = response['provider_consent_date'];
-
-                        // IF ALREADY EXISTS BUT NOT YET VERIFIED
-                        if(!verification_ts && provider_consent_date){
-                            let provider_name_consent   = response['provider_name_consent'];
-                            let provider_specialty      = response['provider_specialty'];
-                            let employer_name           = response['employer_name'];
-                            let record_id               = response['record_id'];
-
-                            let [firstName, ...lastName] = provider_name_consent.split(" ");
-                            lastName = lastName.join(" ");
-
-                            $('input[name="record_id"]').val(record_id);
-                            $('input[name="complete_registration"]').val(true);
-                            $("#provider_fname").val(firstName);
-                            $("#provider_lname").val(lastName);
-
-                            feedbackElement.html('<strong>Notice:</strong> This email belongs to an already consented but unverified provider. Complete this form to activate & verify the account').css('color', 'red');
+                    // The public check only says whether the address is taken (no record or profile data).
+                    if (response && response.exists) {
+                        if (response.pending_verification) {
+                            feedbackElement.html('<strong>Notice:</strong> This email belongs to a consented provider who has not verified yet. Please use the verification link we emailed you to complete your registration.').css('color', 'red');
+                        } else {
+                            feedbackElement.html('<strong>Notice:</strong> This email already has an account. Please log in, or reset your password.').css('color', 'red');
                         }
-                    }else{
+                    } else {
                         feedbackElement.html('<strong>Available:</strong> This email is available for a new account registration.').css('color', 'green');
                     }
                 },

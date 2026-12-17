@@ -64,6 +64,24 @@ class HTNdashboard {
         }
         return array_slice($out, 0, 20);
     }
+
+    /**
+     * Provider fields a client may never set through the sign-up or profile forms: privileges (super_delegate,
+     * dag_admin), delegate linkage (sponsor_id), verification and consent state, and REDCap system fields. Neither
+     * form posts any of them; the server sets the ones it needs.
+     */
+    const PROTECTED_PROVIDER_FIELDS = array('record_id', 'verification_token', 'verification_ts', 'sponsor_id',
+        'super_delegate', 'dag_admin', 'provider_consent_date', 'provider_name_consent', 'redcap_data_access_group',
+        'redcap_event_name', 'redcap_repeat_instrument', 'redcap_repeat_instance');
+
+    public static function clientMayWriteProviderField($key, $is_profile_edit)
+    {
+        if (in_array($key, self::PROTECTED_PROVIDER_FIELDS, true) || substr((string) $key, -9) === '_complete') {
+            return false;
+        }
+        // On the profile page the e-mail (login and reset identity) is shown read-only and stays as stored.
+        return !($is_profile_edit && $key === 'provider_email');
+    }
     /**
      * E-mails are pasted into REDCap filter logic ("[provider_email] = '...'"). FILTER_VALIDATE_EMAIL allows
      * quotes in the local part, so refuse any value that could break out of the quoted string.
@@ -546,7 +564,9 @@ class HTNdashboard {
         $provider_pw    = in_array("provider_pw", $dict_keys) ? strtolower(trim(filter_var($_POST["provider_pw"], FILTER_SANITIZE_STRING))) : null;
         $provider_pw2   = in_array("provider_pw", $dict_keys) ? strtolower(trim(filter_var($_POST["provider_pw2"], FILTER_SANITIZE_STRING))) : null;
         $edit_id        = empty($_POST["record_id"]) ? null : $_POST["record_id"];
-        $complete_reg   = $_POST["complete_registration"];
+        // Only an existing record whose ownership pages/registration.php has checked (the logged-in provider, or the
+        // delegate who opened their emailed link) may be marked verified here. A new sign-up must verify by e-mail.
+        $complete_reg   = !empty($edit_id) && !empty($_POST["complete_registration"]);
 
         $error_str  = "";
         if (self::logicSafeEmail($provider_email) === null) {
@@ -588,7 +608,7 @@ class HTNdashboard {
         }else{
             $data = array();
             foreach($dict_keys as $key){
-                if(array_key_exists($key, $_POST)){
+                if(array_key_exists($key, $_POST) && self::clientMayWriteProviderField($key, false)){
                     $post_val = trim(filter_var($_POST[$key], FILTER_SANITIZE_STRING));
                     if($key == "provider_pw"){
                         $salt       = $provider_email;
@@ -684,14 +704,18 @@ class HTNdashboard {
             return array("errors" => $errors);
         }
 
-        if(empty($edit_id)){
+        // The e-mail stays as stored: it is the login and reset identity, and it salts the password hash.
+        $stored         = !empty($edit_id) ? $this->getProvider($edit_id) : array();
+        $provider_email = is_array($stored) && !empty($stored) ? strtolower(trim((string) (reset($stored)["provider_email"] ?? ""))) : "";
+        if(empty($edit_id) || $provider_email === ""){
             $errors[] = "Missing record id";
+            return array("errors" => $errors);
         }
 
 
         $data = array();
         foreach($dict_keys as $key){
-            if(array_key_exists($key, $_POST)){
+            if(array_key_exists($key, $_POST) && self::clientMayWriteProviderField($key, true)){
                 $post_val = trim(filter_var($_POST[$key], FILTER_SANITIZE_STRING));
                 if($key == "provider_pw"){
                     if(empty($provider_pw)){

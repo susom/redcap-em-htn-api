@@ -152,8 +152,13 @@ if(!empty($_POST)){
 
         case "check_provider_email":
             $provider_email     = !empty($_POST["provider_email"]) ?  filter_var($_POST["provider_email"], FILTER_SANITIZE_EMAIL): null;
-            $existing_email     = $module->getProviderbyEmail($provider_email);
-            $result = $existing_email;
+            $existing           = $module->getProviderbyEmail($provider_email);
+            $row                = (is_array($existing) && !empty($existing)) ? reset($existing) : null;
+            // Public action (no login): say only whether the address is taken, never the record, profile or password hash.
+            $result = array(
+                "exists"               => !empty($row),
+                "pending_verification" => !empty($row) && empty($row["verification_ts"]) && !empty($row["provider_consent_date"])
+            );
             break;
 
 
