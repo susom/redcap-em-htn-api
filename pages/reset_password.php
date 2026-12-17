@@ -1,7 +1,9 @@
 <?php
 namespace Stanford\HTNtree;
 /** @var \Stanford\HTNtree\HTNtree $module */
-session_start();
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_start();
+}
 
 
 $show_pw_fields = false;
@@ -30,6 +32,14 @@ switch($action){
         if (empty($reset) || empty($reset["record_id"]) || empty($reset["email"]) || (int)$reset["expires"] < time()) {
             unset($_SESSION["htn_pw_reset"]);
             $_SESSION["buffer_alert"] = array("errors" => "Your reset link has expired. Please request a new password reset email." , "success" => "");
+            break;
+        }
+        // The form carries the account it was rendered for. If another reset link was opened in this browser
+        // since (another tab), the grant now belongs to that account: refuse rather than change its password.
+        // The grant is kept, so the newer tab still works.
+        if ((string)($_POST["record_id"] ?? '') !== (string)$reset["record_id"]
+            || strcasecmp((string)($_POST["provider_email"] ?? ''), (string)$reset["email"]) !== 0) {
+            $_SESSION["buffer_alert"] = array("errors" => "This page belongs to an older reset link. Please use the most recent reset link from your email." , "success" => "");
             break;
         }
         $record_id      = $reset["record_id"];

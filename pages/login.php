@@ -2,7 +2,9 @@
 namespace Stanford\HTNapi;
 /** @var \Stanford\HTNapi\HTNapi $module */
 
-session_start();
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_start();
+}
 if(!empty($_GET["logout"])){
     unset($_SESSION["logged_in_user"], $_SESSION["htn_reg_record"], $_SESSION["htn_pw_reset"]);
 }

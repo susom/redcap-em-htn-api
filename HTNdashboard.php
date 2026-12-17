@@ -44,6 +44,26 @@ class HTNdashboard {
         }
     }
 
+
+    /**
+     * Delegate e-mails from the sign-up / profile form: valid, logic-safe addresses only, re-indexed from 0,
+     * de-duplicated and capped. The keys of the posted array are discarded.
+     * @return string[]
+     */
+    public static function cleanDelegateEmails($delegates)
+    {
+        $out = array();
+        foreach ((array) $delegates as $delegate) {
+            if (!is_string($delegate)) {
+                continue;
+            }
+            $email = strtolower(trim($delegate));
+            if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL) && self::logicSafeEmail($email) !== null && !in_array($email, $out, true)) {
+                $out[] = $email;
+            }
+        }
+        return array_slice($out, 0, 20);
+    }
     /**
      * E-mails are pasted into REDCap filter logic ("[provider_email] = '...'"). FILTER_VALIDATE_EMAIL allows
      * quotes in the local part, so refuse any value that could break out of the quoted string.
@@ -606,25 +626,26 @@ class HTNdashboard {
 
             $instance_data      = array();
             $next_instance_id   = $this->module->getNextInstanceId($record_id, "provider_delegates", "provider_delegate");
-            if(!empty($post["delegates"])){
-                foreach($post["delegates"] as $idx => $delegate){
-                    $next_id                            = $this->module->getNextAvailableRecordId($this->providers_project) + $idx + 1;
-                    $temp                               = array();
-                    $temp["redcap_repeat_instance"]     = $next_instance_id;
-                    $temp["redcap_repeat_instrument"]   = "provider_delegates";
-                    $temp["provider_delegate"]          = $delegate;
-                    $temp["delegate_id"]                = $next_id;
-                    $temp["record_id"]                  = $record_id;
-                    $next_instance_id++;
-                    $instance_data[] = $temp;
+            // Delegate records get fresh IDs reserved by REDCap, one per delegate. The posted array keys are
+            // client-controlled and must never feed into a record ID (a negative key used to select an existing
+            // provider record and overwrite its e-mail and verification token).
+            foreach(self::cleanDelegateEmails($post["delegates"] ?? null) as $delegate){
+                $next_id                            = $this->module->getNextAvailableRecordId($this->providers_project);
+                $temp                               = array();
+                $temp["redcap_repeat_instance"]     = $next_instance_id;
+                $temp["redcap_repeat_instrument"]   = "provider_delegates";
+                $temp["provider_delegate"]          = $delegate;
+                $temp["delegate_id"]                = $next_id;
+                $temp["record_id"]                  = $record_id;
+                $next_instance_id++;
+                $instance_data[] = $temp;
 
-                    $delegate_info = array();
-                    $delegate_info["verification_token"] = $this->module->makeEmailVerifyToken();
-                    $delegate_info["provider_email"]     = $delegate;
-                    $delegate_info["sponsor_id"]         = $record_id;
-                    $delegate_info["record_id"]          = $next_id;
-                    $new_account[] = $delegate_info;
-                }
+                $delegate_info = array();
+                $delegate_info["verification_token"] = $this->module->makeEmailVerifyToken();
+                $delegate_info["provider_email"]     = $delegate;
+                $delegate_info["sponsor_id"]         = $record_id;
+                $delegate_info["record_id"]          = $next_id;
+                $new_account[] = $delegate_info;
             }
 
             $r  = \REDCap::saveData($this->providers_project, 'json', json_encode($new_account) );
@@ -706,25 +727,26 @@ class HTNdashboard {
 
         $instance_data      = array();
         $next_instance_id   = $this->module->getNextInstanceId($record_id, "provider_delegates", "provider_delegate");
-        if(!empty($post["delegates"])){
-            foreach($post["delegates"] as $idx => $delegate){
-                $next_id                            = $this->module->getNextAvailableRecordId($this->providers_project) + $idx + 1;
-                $temp                               = array();
-                $temp["redcap_repeat_instance"]     = $next_instance_id;
-                $temp["redcap_repeat_instrument"]   = "provider_delegates";
-                $temp["provider_delegate"]          = $delegate;
-                $temp["delegate_id"]                = $next_id;
-                $temp["record_id"]                  = $record_id;
-                $next_instance_id++;
-                $instance_data[] = $temp;
+        // Delegate records get fresh IDs reserved by REDCap, one per delegate. The posted array keys are
+        // client-controlled and must never feed into a record ID (a negative key used to select an existing
+        // provider record and overwrite its e-mail and verification token).
+        foreach(self::cleanDelegateEmails($post["delegates"] ?? null) as $delegate){
+            $next_id                            = $this->module->getNextAvailableRecordId($this->providers_project);
+            $temp                               = array();
+            $temp["redcap_repeat_instance"]     = $next_instance_id;
+            $temp["redcap_repeat_instrument"]   = "provider_delegates";
+            $temp["provider_delegate"]          = $delegate;
+            $temp["delegate_id"]                = $next_id;
+            $temp["record_id"]                  = $record_id;
+            $next_instance_id++;
+            $instance_data[] = $temp;
 
-                $delegate_info = array();
-                $delegate_info["verification_token"] = $this->module->makeEmailVerifyToken();
-                $delegate_info["provider_email"]     = $delegate;
-                $delegate_info["sponsor_id"]         = $record_id;
-                $delegate_info["record_id"]          = $next_id;
-                $new_account[] = $delegate_info;
-            }
+            $delegate_info = array();
+            $delegate_info["verification_token"] = $this->module->makeEmailVerifyToken();
+            $delegate_info["provider_email"]     = $delegate;
+            $delegate_info["sponsor_id"]         = $record_id;
+            $delegate_info["record_id"]          = $next_id;
+            $new_account[] = $delegate_info;
         }
 
         $this->module->emDebug("edit accoutn", $new_account);

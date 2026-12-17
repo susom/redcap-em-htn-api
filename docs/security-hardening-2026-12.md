@@ -65,9 +65,37 @@ Throwaway providers project with one fake provider:
 | Edit own record to another provider's e-mail | allowed | "Username/Email already in system" |
 | Reset link → reopen → update → AJAX; fresh login; wrong password | — | works; works; refused |
 
+## Fourth commit: Copilot follow-ups (delegate IDs, two-tab reset)
+
+* **Delegate record IDs no longer come from the posted array keys.** `registerProvider()` and `editProvider()`
+  computed each delegate's record ID as `reserveNewRecordId() + $idx + 1`, with `$idx` taken from `delegates[...]` in
+  the request. An unauthenticated sign-up with `delegates[-4]` selected **existing provider record 1**: it overwrote
+  that record's e-mail with the attacker's address, set `sponsor_id`, and set a fresh verification token, which was
+  e-mailed to the attacker. Through the delegate "complete registration" flow, that leads to taking over the account.
+  Now each delegate gets its own `reserveNewRecordId()` ID. The submitted e-mails are cleaned up first
+  (`cleanDelegateEmails()`: valid, logic-safe, de-duplicated, at most 20), and the keys are discarded.
+* **A stale reset tab can't change another account's password.** The reset form posts the `record_id` and e-mail it
+  was rendered for. `update_password` now refuses when they don't match the current session grant, which belongs to
+  the most recently opened link. The grant is kept, so the newer tab still works.
+* `pages/login.php` and `pages/reset_password.php` only call `session_start()` when no session is active, like the
+  other pages. `loadEM()` was already guarded in the third commit, so `check_provider_email` returns clean JSON.
+
+| Case (project 383, fake providers 1 and 2) | Commit 3 | Now |
+|---|---|---|
+| Sign-up with `delegates[-4]` | **record 1's e-mail → attacker**, new token sent to attacker | new delegate record 4; records 1 and 2 unchanged |
+| Sign-up with `delegates[-3]`, `[-1]` | (keys select other existing IDs) | new delegate record; existing records unchanged |
+| Sign-up with `delegates[0]`, `[1]` | saved (IDs with gaps) | saved (consecutive new IDs) |
+| Logged-in profile edit with `delegates[-2]` | same key-to-ID path | new delegate record; record 2 unchanged |
+| Reset links for 1 and 2 opened in two tabs; tab 1 submits | **record 2's password changed** | refused ("older reset link"); record 1 unchanged |
+| Then tab 2 submits | — | record 2's password changed (its own) |
+| Normal reset, then log in with the new password | works | works |
+| `check_provider_email` | valid JSON | valid JSON |
+
 ## Follow-ups (not in this change)
 
 * Anyone can still self-register as a provider (by design today). A logged-in provider can pass another
   provider's patient `record_id` to `ajax_handler` actions; scope these to the session provider's patients.
 * Passwords are lower-cased before hashing (`strtolower`) on reset, and in the login code. Changing this
   needs a migration plan for existing hashes.
+* Two sign-ups at the same moment are safe for delegate IDs now (each ID is reserved), but the duplicate-e-mail check
+  and the save are still not atomic (pre-existing).
