@@ -2,7 +2,18 @@
 namespace Stanford\HTNtree;
 /** @var \Stanford\HTNtree\HTNtree $module */
 
-header("Access-Control-Allow-Origin: *");
+// This page is in no-auth-pages. The provider dashboard authenticates with its own PHP session
+// (pages/login.php sets $_SESSION["logged_in_user"]); only the registration e-mail check is public.
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_start();
+}
+$public_actions = array("check_provider_email");
+if (!empty($_POST) && !in_array(($_POST["action"] ?? ""), $public_actions, true) && empty($_SESSION["logged_in_user"])) {
+    http_response_code(401);
+    header("Content-Type: application/json");
+    echo json_encode(array("errors" => array("Not logged in")));
+    exit;
+}
 
 if(!empty($_POST)){
 //    $module->emDebug("ajax_handler", $_POST);
@@ -147,7 +158,6 @@ if(!empty($_POST)){
 
 
         default:
-            session_start();
             $provider_id    = $_POST["record_id"];
 
             //refresh dashboard INTF for this provider

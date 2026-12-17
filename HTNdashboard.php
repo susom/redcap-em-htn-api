@@ -826,6 +826,10 @@ class HTNdashboard {
 	}
 
 	public function findProviderByToken($verification_email, $verification_token){
+        // A used token is cleared to "", so an empty token must never be looked up.
+        if (empty($verification_email) || empty($verification_token)) {
+            return false;
+        }
 		$filter	= "[verification_token] = '$verification_token' and [provider_email] = '$verification_email'";
         $fields	= array("record_id","provider_email", "provider_pw", "sponsor_id", "provider_name_consent", "provider_consent_date", "provider_fname");
 		$params	= array(

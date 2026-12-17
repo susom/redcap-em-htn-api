@@ -23,14 +23,24 @@ switch($action){
     break;
 
     case "update_password":
-        $record_id      = strtolower(trim(filter_var($_POST["record_id"], FILTER_SANITIZE_NUMBER_INT)));
-        $provider_email = trim(filter_var($_POST["provider_email"], FILTER_VALIDATE_EMAIL)) ;
+        // Only the provider who just opened a valid emailed reset link (see "verify" below) may set a
+        // password, and only for their own record. The record id and e-mail come from the server-side
+        // session, never from the form.
+        $reset          = isset($_SESSION["htn_pw_reset"]) && is_array($_SESSION["htn_pw_reset"]) ? $_SESSION["htn_pw_reset"] : null;
+        if (empty($reset) || empty($reset["record_id"]) || empty($reset["email"]) || (int)$reset["expires"] < time()) {
+            unset($_SESSION["htn_pw_reset"]);
+            $_SESSION["buffer_alert"] = array("errors" => "Your reset link has expired. Please request a new password reset email." , "success" => "");
+            break;
+        }
+        $record_id      = $reset["record_id"];
+        $provider_email = $reset["email"];
         $pw_1           = strtolower(trim(filter_var($_POST["provider_pw"], FILTER_SANITIZE_STRING)));
         $pw_2           = strtolower(trim(filter_var($_POST["provider_pw2"], FILTER_SANITIZE_STRING)));
         
         if(!empty($pw_1) && $pw_1 == $pw_2){
             $result     = $module->updateProviderPassword($record_id, $provider_email, $pw_1);
             if(!empty($result)){
+                unset($_SESSION["htn_pw_reset"]);
                 header("Location: " . $module->getUrl("pages/dashboard.php", true, true));
                 exit;
             }
@@ -44,12 +54,22 @@ switch($action){
         $verification_token = !empty($_GET["verify"]) ? filter_var($_GET["verify"], FILTER_SANITIZE_STRING) : null;
         $verification_email = !empty($_GET["email"]) ? filter_var($_GET["email"], FILTER_VALIDATE_EMAIL) : null;
 
-        $verify_account     = $module->verifyAccount($verification_email,$verification_token);
-        if(array_key_exists("errors",$verify_account) && empty($verify_account["errors"])){
+        unset($_SESSION["htn_pw_reset"]);
+        // An empty token would match every provider whose token was already used (cleared to "").
+        $verify_account     = (!empty($verification_token) && !empty($verification_email))
+                                ? $module->verifyAccount($verification_email,$verification_token)
+                                : false;
+        if(is_array($verify_account) && array_key_exists("errors",$verify_account) && empty($verify_account["errors"])){
             $_SESSION["buffer_alert"] = array("errors" => null , "success" => "Account found, reset password below.");
             $show_pw_fields = true;
             $record_id      = $verify_account["provider"]["record_id"];
             $provider_email = $verify_account["provider"]["provider_email"];
+            // Remember, server-side, which provider proved ownership of the emailed link (30 minutes).
+            $_SESSION["htn_pw_reset"] = array(
+                "record_id" => $record_id,
+                "email"     => $provider_email,
+                "expires"   => time() + 1800
+            );
         }
     break;
 }
@@ -91,8 +111,8 @@ $page = "login_reg";
                     <form method="POST" class="mr-3 ml-3">
                         <?php if($show_pw_fields) { ?>
                             <input type="hidden" name="action" value="update_password"/>
-                            <input type="hidden" name="record_id" value="<?=$record_id?>"/>
-                            <input type="hidden" name="provider_email" value="<?=$provider_email?>"/>
+                            <input type="hidden" name="record_id" value="<?=htmlspecialchars((string)$record_id, ENT_QUOTES)?>"/>
+                            <input type="hidden" name="provider_email" value="<?=htmlspecialchars((string)$provider_email, ENT_QUOTES)?>"/>
                             <div class="form-group">
                                 <label for="login_pw">New Password</label>
                                 <input type="password" class="form-control" id="provider_pw" name="provider_pw" placeholder="new password">
