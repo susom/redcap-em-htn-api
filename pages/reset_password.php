@@ -54,7 +54,6 @@ switch($action){
         $verification_token = !empty($_GET["verify"]) ? filter_var($_GET["verify"], FILTER_SANITIZE_STRING) : null;
         $verification_email = !empty($_GET["email"]) ? filter_var($_GET["email"], FILTER_VALIDATE_EMAIL) : null;
 
-        unset($_SESSION["htn_pw_reset"]);
         // An empty token would match every provider whose token was already used (cleared to "").
         $verify_account     = (!empty($verification_token) && !empty($verification_email))
                                 ? $module->verifyAccount($verification_email,$verification_token)
@@ -70,6 +69,14 @@ switch($action){
                 "email"     => $provider_email,
                 "expires"   => time() + 1800
             );
+        } elseif (!empty($_SESSION["htn_pw_reset"]) && (int)$_SESSION["htn_pw_reset"]["expires"] >= time()
+                  && !empty($verification_email) && strcasecmp((string)$_SESSION["htn_pw_reset"]["email"], (string)$verification_email) === 0) {
+            // Reopened/refreshed link (the token is single-use): keep the still-valid grant for the same e-mail.
+            $show_pw_fields = true;
+            $record_id      = $_SESSION["htn_pw_reset"]["record_id"];
+            $provider_email = $_SESSION["htn_pw_reset"]["email"];
+        } else {
+            unset($_SESSION["htn_pw_reset"]);
         }
     break;
 }

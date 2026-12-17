@@ -8,7 +8,7 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
     session_start();
 }
 $public_actions = array("check_provider_email");
-if (!empty($_POST) && !in_array(($_POST["action"] ?? ""), $public_actions, true) && empty($_SESSION["logged_in_user"])) {
+if (!empty($_POST) && !in_array(($_POST["action"] ?? ""), $public_actions, true) && empty($_SESSION["logged_in_user"]["record_id"])) {
     http_response_code(401);
     header("Content-Type: application/json");
     echo json_encode(array("errors" => array("Not logged in")));

@@ -34,6 +34,7 @@ if(isset($_REQUEST)){
             $module->emDebug("delegate passes through here right?", $_POST);
             $error = $module->registerProvider($_POST);
             if(empty($error["errors"])){
+                if(!empty($_POST["record_id"])) unset($_SESSION["htn_reg_record"]); // one completion per verified link
                 if(empty($_POST["record_id"])){
                     $_SESSION["buffer_alert"] = array("errors" => null , "success" => "Account succesfully created.  Please check your email to verify.");
                 }

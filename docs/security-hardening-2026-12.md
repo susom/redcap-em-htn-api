@@ -48,6 +48,23 @@ Throwaway providers project with one fake provider:
 | New sign-up (no `record_id`) | works | works |
 | Emailed token → reset → AJAX | works | works |
 
+## Third commit: review follow-ups (Copilot + manual)
+
+* **Login bypass introduced by commit 2, fixed.** `loginProvider()` returned a non-empty array for a refused e-mail,
+  and `pages/login.php` treats any truthy value as success. It now returns `false`. The session checks
+  (`ajax_handler.php`, `gl_checklogin.php`) also require `$_SESSION["logged_in_user"]["record_id"]`.
+* `session_start()` calls are guarded with `session_status()`, so there are no "already active" notices.
+* Reopening a valid reset link within 30 minutes (same e-mail) keeps the grant. The token itself is single-use.
+* `htn_reg_record` is cleared after the delegate completes registration. Logout clears it and the reset grant.
+* Older than this PR: on profile edit, the duplicate-e-mail check is now also applied
+  (`[record_id] <> edit_id`), so a provider cannot take another provider's e-mail and be logged in as them.
+
+| Case | Commit 2 | Now |
+|---|---|---|
+| Login with e-mail `a'b@x.com` | redirected to dashboard; AJAX 200 | stays on login; AJAX 401 |
+| Edit own record to another provider's e-mail | allowed | "Username/Email already in system" |
+| Reset link → reopen → update → AJAX; fresh login; wrong password | — | works; works; refused |
+
 ## Follow-ups (not in this change)
 
 * Anyone can still self-register as a provider (by design today). A logged-in provider can pass another

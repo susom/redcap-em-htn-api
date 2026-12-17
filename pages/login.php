@@ -4,7 +4,7 @@ namespace Stanford\HTNapi;
 
 session_start();
 if(!empty($_GET["logout"])){
-    unset($_SESSION["logged_in_user"]);
+    unset($_SESSION["logged_in_user"], $_SESSION["htn_reg_record"], $_SESSION["htn_pw_reset"]);
 }
 
 if(isset($_POST["action"])){

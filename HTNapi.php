@@ -31,7 +31,9 @@ class HTNapi extends \ExternalModules\AbstractExternalModule {
 		$this->tree			= new \Stanford\HTNapi\HTNtree($this);
 
 		// what else?  API stuff?
-		session_start();
+		if (session_status() !== PHP_SESSION_ACTIVE) {
+			session_start();
+		}
 	}
 
 	//DEFAULT TREES

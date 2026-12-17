@@ -461,7 +461,7 @@ class HTNdashboard {
 
     public function loginProvider($em_input, $pw_input, $already_hashed=false){
         if (self::logicSafeEmail($em_input) === null) {
-            return array("errors" => array("Invalid email"));
+            return false; // callers treat any truthy value as a successful login
         }
         $salt       = $em_input;
         $pepper     = $this->pepper;
@@ -492,7 +492,9 @@ class HTNdashboard {
             $db_pw_hash     = $result["provider_pw"];
 
             if($this->pwVerify($input, $db_pw_hash) || $already_hashed){
-                session_start();
+                if (session_status() !== PHP_SESSION_ACTIVE) {
+                    session_start();
+                }
                 $_SESSION["logged_in_user"] = $result;
 //                $this->module->emDebug("SESSION logged_in_user", $_SESSION["logged_in_user"]);
                 return true;
@@ -542,10 +544,13 @@ class HTNdashboard {
             return array("errors" => "<ul>$error_str</ul>");
         }
 
-        if($edit_id){
-            $results = null;
-        }else{
-            $filter     = "[provider_email] = '" . $provider_email . "'";
+        if($edit_id && !preg_match('/^[A-Za-z0-9_-]+$/', (string)$edit_id)){
+            return array("errors" => "<ul><li>Invalid account.</li></ul>");
+        }
+        {
+            // Also on edits: the e-mail must not belong to another provider record
+            // (loginProvider() afterwards logs in by e-mail).
+            $filter     = "[provider_email] = '" . $provider_email . "'" . ($edit_id ? " and [record_id] <> '" . $edit_id . "'" : "");
             $fields     = array("record_id", "provider_email", "provider_pw");
             $params     = array(
                 'project_id'    => $this->providers_project,
