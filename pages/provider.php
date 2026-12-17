@@ -8,6 +8,8 @@ if(isset($_POST)){
     $action = $_POST["action"];
     switch($action){
         case "edit_provider": 
+            // A provider may only edit their own account, whatever record_id the form sends.
+            $_POST["record_id"] = $_SESSION["logged_in_user"]["record_id"];
             $account_edited = $module->editProvider($_POST); 
             $module->emDebug("account edited!");            
         break;

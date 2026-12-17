@@ -3,6 +3,10 @@ namespace Stanford\HTNapi;
 /** @var \Stanford\HTNapi\HTNapi $module */
 
 
+// Session holds the logged-in provider and, after a verified delegate link, the record being completed.
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_start();
+}
 if(isset($_REQUEST)){
     if( isset($_GET["verify"]) ){
         $action = "verify";
@@ -14,6 +18,19 @@ if(isset($_REQUEST)){
 
     switch($action){
         case "register_provider":
+            // An existing record may only be updated by its owner: the logged-in provider, or the delegate
+            // who just opened their verification link (see "verify" below). New sign-ups have no record_id.
+            if (!empty($_POST["record_id"])) {
+                $allowed_ids = array_filter(array(
+                    $_SESSION["logged_in_user"]["record_id"] ?? null,
+                    $_SESSION["htn_reg_record"] ?? null
+                ));
+                if (!in_array((string)$_POST["record_id"], array_map('strval', $allowed_ids), true)) {
+                    $error    = array("errors" => "<ul><li>You are not allowed to change this account.</li></ul>");
+                    $provider = array();
+                    break;
+                }
+            }
             $module->emDebug("delegate passes through here right?", $_POST);
             $error = $module->registerProvider($_POST);
             if(empty($error["errors"])){
@@ -37,6 +54,8 @@ if(isset($_REQUEST)){
                     // stay on reg page, need to complete registration
                     $_SESSION["buffer_alert"] = array("errors" => null , "success" => "Please complete your account registration.");
                     $provider     = $verify_account["provider"];
+                    // This delegate proved ownership of the emailed link; allow them to complete this record only.
+                    $_SESSION["htn_reg_record"] = $provider["record_id"];
                 }else{
                     $module->loginProvider($verify_account["provider"]["provider_email"],$verify_account["provider"]["provider_pw"], true);
                     $_SESSION["buffer_alert"] = array("errors" => null , "success" => "Account verified.  Welcome to HeartEx! ");

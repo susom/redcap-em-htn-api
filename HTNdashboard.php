@@ -44,6 +44,19 @@ class HTNdashboard {
         }
     }
 
+    /**
+     * E-mails are pasted into REDCap filter logic ("[provider_email] = '...'"). FILTER_VALIDATE_EMAIL allows
+     * quotes in the local part, so refuse any value that could break out of the quoted string.
+     * Returns the trimmed e-mail, or null when it is not safe to use in filter logic.
+     */
+    public static function logicSafeEmail($email){
+        $email = is_string($email) ? trim($email) : '';
+        if ($email === '' || preg_match('/[\'"\\\\\s\[\]]/', $email) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return null;
+        }
+        return $email;
+    }
+
     public function getAllProviders(){
         $filter	= "[sponsor_id] = ''";
         $fields	= array("record_id", "provider_fname", "provider_mname", "provider_lname");
@@ -447,6 +460,9 @@ class HTNdashboard {
     }
 
     public function loginProvider($em_input, $pw_input, $already_hashed=false){
+        if (self::logicSafeEmail($em_input) === null) {
+            return array("errors" => array("Invalid email"));
+        }
         $salt       = $em_input;
         $pepper     = $this->pepper;
         $input      = $salt.$pw_input.$pepper;
@@ -511,6 +527,9 @@ class HTNdashboard {
         $complete_reg   = $_POST["complete_registration"];
 
         $error_str  = "";
+        if (self::logicSafeEmail($provider_email) === null) {
+            $error_str .= "<li>Please enter a valid email address.</li>";
+        }
         foreach($required as $req_var){
             if(empty($_POST[$req_var])){
                 $error_str .= "<li>$req_var is required.</li>";
@@ -827,7 +846,8 @@ class HTNdashboard {
 
 	public function findProviderByToken($verification_email, $verification_token){
         // A used token is cleared to "", so an empty token must never be looked up.
-        if (empty($verification_email) || empty($verification_token)) {
+        if (empty($verification_email) || empty($verification_token) || self::logicSafeEmail($verification_email) === null
+            || preg_match('/[\'"\\\\]/', (string)$verification_token)) {
             return false;
         }
 		$filter	= "[verification_token] = '$verification_token' and [provider_email] = '$verification_email'";
@@ -858,6 +878,9 @@ class HTNdashboard {
 	}
 
     public function getProviderbyEmail($provider_email){
+        if (self::logicSafeEmail($provider_email) === null) {
+            return array();
+        }
         $filter     = "[provider_email] = '" . $provider_email . "'";
         $fields     = array("record_id", "provider_email", "provider_pw", "provider_fname", "provider_specialty", "employer_name", "provider_name_consent","provider_consent_date","verification_ts");
         $params     = array(

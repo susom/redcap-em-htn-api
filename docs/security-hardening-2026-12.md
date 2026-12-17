@@ -29,9 +29,28 @@ Throwaway providers project with one fake provider:
 | Emailed token → verify → update_password (same browser) | works | works; tampered `record_id`/e-mail ignored; token consumed; replay refused |
 | `ajax_handler` after login | works | works |
 
+## Registration, profile edit and filter logic (second commit)
+
+* `pages/registration.php` `register_provider` with a `record_id` now requires that the record belong to the
+  caller: the logged-in provider, or the delegate who just opened their verification link
+  (`$_SESSION["htn_reg_record"]`). Before, any `record_id` could be overwritten (e-mail, password,
+  `verification_ts`), which let anyone take over any account.
+* `pages/provider.php` `edit_provider` always edits the session provider's own record.
+* `HTNdashboard::logicSafeEmail()` refuses e-mails with quotes, backslashes, brackets or spaces.
+  `FILTER_VALIDATE_EMAIL` allows quotes, and the e-mail is pasted into REDCap filter logic. It is applied in
+  `findProviderByToken()`, `getProviderbyEmail()`, `loginProvider()` and `registerProvider()`. Tokens with quotes
+  are refused too.
+
+| Case | Before | After |
+|---|---|---|
+| `register_provider` with `record_id=1` and attacker e-mail/password | record 1 overwritten (e-mail and password) | refused; record unchanged |
+| `verify` with e-mail `x'or'a'!='b@a.co` | "Account found, reset password below" | refused |
+| New sign-up (no `record_id`) | works | works |
+| Emailed token → reset → AJAX | works | works |
+
 ## Follow-ups (not in this change)
 
-* A logged-in provider can still pass another provider's patient `record_id` to `ajax_handler` actions.
-  Scope each action to the session provider's patients.
+* Anyone can still self-register as a provider (by design today). A logged-in provider can pass another
+  provider's patient `record_id` to `ajax_handler` actions; scope these to the session provider's patients.
 * Passwords are lower-cased before hashing (`strtolower`) on reset, and in the login code. Changing this
   needs a migration plan for existing hashes.
