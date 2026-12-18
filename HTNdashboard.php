@@ -568,6 +568,18 @@ class HTNdashboard {
         // delegate who opened their emailed link) may be marked verified here. A new sign-up must verify by e-mail.
         $complete_reg   = !empty($edit_id) && !empty($_POST["complete_registration"]);
 
+        // An existing record keeps its stored e-mail: that is the address the delegate verified through their link,
+        // or the one the account was created with. Accepting a new address here would activate it unverified.
+        if (!empty($edit_id)) {
+            $stored         = $this->getProvider($edit_id);
+            $stored_email   = (is_array($stored) && !empty($stored)) ? strtolower(trim((string) (reset($stored)["provider_email"] ?? ""))) : "";
+            if ($stored_email === "") {
+                return array("errors" => "<ul><li>Invalid account.</li></ul>");
+            }
+            $provider_email             = $stored_email;
+            $_POST["provider_email"]    = $stored_email;
+        }
+
         $error_str  = "";
         if (self::logicSafeEmail($provider_email) === null) {
             $error_str .= "<li>Please enter a valid email address.</li>";

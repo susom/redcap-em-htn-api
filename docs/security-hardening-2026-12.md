@@ -126,6 +126,20 @@ Throwaway providers project with one fake provider:
 | Registration page e-mail feedback (browser, desktop and 390px) | — | "already has an account", "use the verification link", "available"; no `record_id` pre-filled; no JS errors |
 | Round-4 cases (two tabs, negative delegate keys, delegates on sign-up and edit) | fixed | still fixed |
 
+## Sixth commit: no unverified e-mail switch through `register_provider` (Copilot)
+
+`register_provider` on an existing record accepted a new `provider_email`. With `complete_registration=1`, the
+logged-in owner, or a delegate who had just verified *their* address through the e-mailed link, could switch the
+account to an address nobody had verified, and that address could log in right away. An existing record now keeps
+its stored e-mail in `registerProvider()`, as the profile page already does. The password is salted with that
+stored address.
+
+| Case (project 383, fake records) | Commit 5 | Now |
+|---|---|---|
+| Logged-in owner: `register_provider` on own record, new e-mail, `complete_registration=1` | **new address logs in** | e-mail unchanged; new address refused |
+| Delegate opens their link, completes with a different e-mail | **switched address logs in; verified one refused** | e-mail unchanged; the verified address logs in |
+| Rounds 4 and 5 (two tabs, delegate keys, public check, privileged fields, self-verify, profile password) | fixed | still fixed |
+
 ## Follow-ups (not in this change)
 
 * Anyone can still self-register as a provider (by design today). A logged-in provider can pass another
