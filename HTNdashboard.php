@@ -44,6 +44,57 @@ class HTNdashboard {
         }
     }
 
+
+    /**
+     * Delegate e-mails from the sign-up / profile form: valid, logic-safe addresses only, re-indexed from 0,
+     * de-duplicated and capped. The keys of the posted array are discarded.
+     * @return string[]
+     */
+    public static function cleanDelegateEmails($delegates)
+    {
+        $out = array();
+        foreach ((array) $delegates as $delegate) {
+            if (!is_string($delegate)) {
+                continue;
+            }
+            $email = strtolower(trim($delegate));
+            if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL) && self::logicSafeEmail($email) !== null && !in_array($email, $out, true)) {
+                $out[] = $email;
+            }
+        }
+        return array_slice($out, 0, 20);
+    }
+
+    /**
+     * Provider fields a client may never set through the sign-up or profile forms: privileges (super_delegate,
+     * dag_admin), delegate linkage (sponsor_id), verification and consent state, and REDCap system fields. Neither
+     * form posts any of them; the server sets the ones it needs.
+     */
+    const PROTECTED_PROVIDER_FIELDS = array('record_id', 'verification_token', 'verification_ts', 'sponsor_id',
+        'super_delegate', 'dag_admin', 'provider_consent_date', 'provider_name_consent', 'redcap_data_access_group',
+        'redcap_event_name', 'redcap_repeat_instrument', 'redcap_repeat_instance');
+
+    public static function clientMayWriteProviderField($key, $is_profile_edit)
+    {
+        if (in_array($key, self::PROTECTED_PROVIDER_FIELDS, true) || substr((string) $key, -9) === '_complete') {
+            return false;
+        }
+        // On the profile page the e-mail (login and reset identity) is shown read-only and stays as stored.
+        return !($is_profile_edit && $key === 'provider_email');
+    }
+    /**
+     * E-mails are pasted into REDCap filter logic ("[provider_email] = '...'"). FILTER_VALIDATE_EMAIL allows
+     * quotes in the local part, so refuse any value that could break out of the quoted string.
+     * Returns the trimmed e-mail, or null when it is not safe to use in filter logic.
+     */
+    public static function logicSafeEmail($email){
+        $email = is_string($email) ? trim($email) : '';
+        if ($email === '' || preg_match('/[\'"\\\\\s\[\]]/', $email) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return null;
+        }
+        return $email;
+    }
+
     public function getAllProviders(){
         $filter	= "[sponsor_id] = ''";
         $fields	= array("record_id", "provider_fname", "provider_mname", "provider_lname");
@@ -447,6 +498,9 @@ class HTNdashboard {
     }
 
     public function loginProvider($em_input, $pw_input, $already_hashed=false){
+        if (self::logicSafeEmail($em_input) === null) {
+            return false; // callers treat any truthy value as a successful login
+        }
         $salt       = $em_input;
         $pepper     = $this->pepper;
         $input      = $salt.$pw_input.$pepper;
@@ -476,7 +530,9 @@ class HTNdashboard {
             $db_pw_hash     = $result["provider_pw"];
 
             if($this->pwVerify($input, $db_pw_hash) || $already_hashed){
-                session_start();
+                if (session_status() !== PHP_SESSION_ACTIVE) {
+                    session_start();
+                }
                 $_SESSION["logged_in_user"] = $result;
 //                $this->module->emDebug("SESSION logged_in_user", $_SESSION["logged_in_user"]);
                 return true;
@@ -508,9 +564,26 @@ class HTNdashboard {
         $provider_pw    = in_array("provider_pw", $dict_keys) ? strtolower(trim(filter_var($_POST["provider_pw"], FILTER_SANITIZE_STRING))) : null;
         $provider_pw2   = in_array("provider_pw", $dict_keys) ? strtolower(trim(filter_var($_POST["provider_pw2"], FILTER_SANITIZE_STRING))) : null;
         $edit_id        = empty($_POST["record_id"]) ? null : $_POST["record_id"];
-        $complete_reg   = $_POST["complete_registration"];
+        // Only an existing record whose ownership pages/registration.php has checked (the logged-in provider, or the
+        // delegate who opened their emailed link) may be marked verified here. A new sign-up must verify by e-mail.
+        $complete_reg   = !empty($edit_id) && !empty($_POST["complete_registration"]);
+
+        // An existing record keeps its stored e-mail: that is the address the delegate verified through their link,
+        // or the one the account was created with. Accepting a new address here would activate it unverified.
+        if (!empty($edit_id)) {
+            $stored         = $this->getProvider($edit_id);
+            $stored_email   = (is_array($stored) && !empty($stored)) ? strtolower(trim((string) (reset($stored)["provider_email"] ?? ""))) : "";
+            if ($stored_email === "") {
+                return array("errors" => "<ul><li>Invalid account.</li></ul>");
+            }
+            $provider_email             = $stored_email;
+            $_POST["provider_email"]    = $stored_email;
+        }
 
         $error_str  = "";
+        if (self::logicSafeEmail($provider_email) === null) {
+            $error_str .= "<li>Please enter a valid email address.</li>";
+        }
         foreach($required as $req_var){
             if(empty($_POST[$req_var])){
                 $error_str .= "<li>$req_var is required.</li>";
@@ -523,10 +596,13 @@ class HTNdashboard {
             return array("errors" => "<ul>$error_str</ul>");
         }
 
-        if($edit_id){
-            $results = null;
-        }else{
-            $filter     = "[provider_email] = '" . $provider_email . "'";
+        if($edit_id && !preg_match('/^[A-Za-z0-9_-]+$/', (string)$edit_id)){
+            return array("errors" => "<ul><li>Invalid account.</li></ul>");
+        }
+        {
+            // Also on edits: the e-mail must not belong to another provider record
+            // (loginProvider() afterwards logs in by e-mail).
+            $filter     = "[provider_email] = '" . $provider_email . "'" . ($edit_id ? " and [record_id] <> '" . $edit_id . "'" : "");
             $fields     = array("record_id", "provider_email", "provider_pw");
             $params     = array(
                 'project_id'    => $this->providers_project,
@@ -544,7 +620,7 @@ class HTNdashboard {
         }else{
             $data = array();
             foreach($dict_keys as $key){
-                if(array_key_exists($key, $_POST)){
+                if(array_key_exists($key, $_POST) && self::clientMayWriteProviderField($key, false)){
                     $post_val = trim(filter_var($_POST[$key], FILTER_SANITIZE_STRING));
                     if($key == "provider_pw"){
                         $salt       = $provider_email;
@@ -582,25 +658,26 @@ class HTNdashboard {
 
             $instance_data      = array();
             $next_instance_id   = $this->module->getNextInstanceId($record_id, "provider_delegates", "provider_delegate");
-            if(!empty($post["delegates"])){
-                foreach($post["delegates"] as $idx => $delegate){
-                    $next_id                            = $this->module->getNextAvailableRecordId($this->providers_project) + $idx + 1;
-                    $temp                               = array();
-                    $temp["redcap_repeat_instance"]     = $next_instance_id;
-                    $temp["redcap_repeat_instrument"]   = "provider_delegates";
-                    $temp["provider_delegate"]          = $delegate;
-                    $temp["delegate_id"]                = $next_id;
-                    $temp["record_id"]                  = $record_id;
-                    $next_instance_id++;
-                    $instance_data[] = $temp;
+            // Delegate records get fresh IDs reserved by REDCap, one per delegate. The posted array keys are
+            // client-controlled and must never feed into a record ID (a negative key used to select an existing
+            // provider record and overwrite its e-mail and verification token).
+            foreach(self::cleanDelegateEmails($post["delegates"] ?? null) as $delegate){
+                $next_id                            = $this->module->getNextAvailableRecordId($this->providers_project);
+                $temp                               = array();
+                $temp["redcap_repeat_instance"]     = $next_instance_id;
+                $temp["redcap_repeat_instrument"]   = "provider_delegates";
+                $temp["provider_delegate"]          = $delegate;
+                $temp["delegate_id"]                = $next_id;
+                $temp["record_id"]                  = $record_id;
+                $next_instance_id++;
+                $instance_data[] = $temp;
 
-                    $delegate_info = array();
-                    $delegate_info["verification_token"] = $this->module->makeEmailVerifyToken();
-                    $delegate_info["provider_email"]     = $delegate;
-                    $delegate_info["sponsor_id"]         = $record_id;
-                    $delegate_info["record_id"]          = $next_id;
-                    $new_account[] = $delegate_info;
-                }
+                $delegate_info = array();
+                $delegate_info["verification_token"] = $this->module->makeEmailVerifyToken();
+                $delegate_info["provider_email"]     = $delegate;
+                $delegate_info["sponsor_id"]         = $record_id;
+                $delegate_info["record_id"]          = $next_id;
+                $new_account[] = $delegate_info;
             }
 
             $r  = \REDCap::saveData($this->providers_project, 'json', json_encode($new_account) );
@@ -639,14 +716,18 @@ class HTNdashboard {
             return array("errors" => $errors);
         }
 
-        if(empty($edit_id)){
+        // The e-mail stays as stored: it is the login and reset identity, and it salts the password hash.
+        $stored         = !empty($edit_id) ? $this->getProvider($edit_id) : array();
+        $provider_email = is_array($stored) && !empty($stored) ? strtolower(trim((string) (reset($stored)["provider_email"] ?? ""))) : "";
+        if(empty($edit_id) || $provider_email === ""){
             $errors[] = "Missing record id";
+            return array("errors" => $errors);
         }
 
 
         $data = array();
         foreach($dict_keys as $key){
-            if(array_key_exists($key, $_POST)){
+            if(array_key_exists($key, $_POST) && self::clientMayWriteProviderField($key, true)){
                 $post_val = trim(filter_var($_POST[$key], FILTER_SANITIZE_STRING));
                 if($key == "provider_pw"){
                     if(empty($provider_pw)){
@@ -682,25 +763,26 @@ class HTNdashboard {
 
         $instance_data      = array();
         $next_instance_id   = $this->module->getNextInstanceId($record_id, "provider_delegates", "provider_delegate");
-        if(!empty($post["delegates"])){
-            foreach($post["delegates"] as $idx => $delegate){
-                $next_id                            = $this->module->getNextAvailableRecordId($this->providers_project) + $idx + 1;
-                $temp                               = array();
-                $temp["redcap_repeat_instance"]     = $next_instance_id;
-                $temp["redcap_repeat_instrument"]   = "provider_delegates";
-                $temp["provider_delegate"]          = $delegate;
-                $temp["delegate_id"]                = $next_id;
-                $temp["record_id"]                  = $record_id;
-                $next_instance_id++;
-                $instance_data[] = $temp;
+        // Delegate records get fresh IDs reserved by REDCap, one per delegate. The posted array keys are
+        // client-controlled and must never feed into a record ID (a negative key used to select an existing
+        // provider record and overwrite its e-mail and verification token).
+        foreach(self::cleanDelegateEmails($post["delegates"] ?? null) as $delegate){
+            $next_id                            = $this->module->getNextAvailableRecordId($this->providers_project);
+            $temp                               = array();
+            $temp["redcap_repeat_instance"]     = $next_instance_id;
+            $temp["redcap_repeat_instrument"]   = "provider_delegates";
+            $temp["provider_delegate"]          = $delegate;
+            $temp["delegate_id"]                = $next_id;
+            $temp["record_id"]                  = $record_id;
+            $next_instance_id++;
+            $instance_data[] = $temp;
 
-                $delegate_info = array();
-                $delegate_info["verification_token"] = $this->module->makeEmailVerifyToken();
-                $delegate_info["provider_email"]     = $delegate;
-                $delegate_info["sponsor_id"]         = $record_id;
-                $delegate_info["record_id"]          = $next_id;
-                $new_account[] = $delegate_info;
-            }
+            $delegate_info = array();
+            $delegate_info["verification_token"] = $this->module->makeEmailVerifyToken();
+            $delegate_info["provider_email"]     = $delegate;
+            $delegate_info["sponsor_id"]         = $record_id;
+            $delegate_info["record_id"]          = $next_id;
+            $new_account[] = $delegate_info;
         }
 
         $this->module->emDebug("edit accoutn", $new_account);
@@ -826,6 +908,11 @@ class HTNdashboard {
 	}
 
 	public function findProviderByToken($verification_email, $verification_token){
+        // A used token is cleared to "", so an empty token must never be looked up.
+        if (empty($verification_email) || empty($verification_token) || self::logicSafeEmail($verification_email) === null
+            || preg_match('/[\'"\\\\]/', (string)$verification_token)) {
+            return false;
+        }
 		$filter	= "[verification_token] = '$verification_token' and [provider_email] = '$verification_email'";
         $fields	= array("record_id","provider_email", "provider_pw", "sponsor_id", "provider_name_consent", "provider_consent_date", "provider_fname");
 		$params	= array(
@@ -854,6 +941,9 @@ class HTNdashboard {
 	}
 
     public function getProviderbyEmail($provider_email){
+        if (self::logicSafeEmail($provider_email) === null) {
+            return array();
+        }
         $filter     = "[provider_email] = '" . $provider_email . "'";
         $fields     = array("record_id", "provider_email", "provider_pw", "provider_fname", "provider_specialty", "employer_name", "provider_name_consent","provider_consent_date","verification_ts");
         $params     = array(

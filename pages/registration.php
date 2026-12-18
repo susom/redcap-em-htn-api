@@ -3,6 +3,10 @@ namespace Stanford\HTNapi;
 /** @var \Stanford\HTNapi\HTNapi $module */
 
 
+// Session holds the logged-in provider and, after a verified delegate link, the record being completed.
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_start();
+}
 if(isset($_REQUEST)){
     if( isset($_GET["verify"]) ){
         $action = "verify";
@@ -14,9 +18,23 @@ if(isset($_REQUEST)){
 
     switch($action){
         case "register_provider":
+            // An existing record may only be updated by its owner: the logged-in provider, or the delegate
+            // who just opened their verification link (see "verify" below). New sign-ups have no record_id.
+            if (!empty($_POST["record_id"])) {
+                $allowed_ids = array_filter(array(
+                    $_SESSION["logged_in_user"]["record_id"] ?? null,
+                    $_SESSION["htn_reg_record"] ?? null
+                ));
+                if (!in_array((string)$_POST["record_id"], array_map('strval', $allowed_ids), true)) {
+                    $error    = array("errors" => "<ul><li>You are not allowed to change this account.</li></ul>");
+                    $provider = array();
+                    break;
+                }
+            }
             $module->emDebug("delegate passes through here right?", $_POST);
             $error = $module->registerProvider($_POST);
             if(empty($error["errors"])){
+                if(!empty($_POST["record_id"])) unset($_SESSION["htn_reg_record"]); // one completion per verified link
                 if(empty($_POST["record_id"])){
                     $_SESSION["buffer_alert"] = array("errors" => null , "success" => "Account succesfully created.  Please check your email to verify.");
                 }
@@ -37,6 +55,8 @@ if(isset($_REQUEST)){
                     // stay on reg page, need to complete registration
                     $_SESSION["buffer_alert"] = array("errors" => null , "success" => "Please complete your account registration.");
                     $provider     = $verify_account["provider"];
+                    // This delegate proved ownership of the emailed link; allow them to complete this record only.
+                    $_SESSION["htn_reg_record"] = $provider["record_id"];
                 }else{
                     $module->loginProvider($verify_account["provider"]["provider_email"],$verify_account["provider"]["provider_pw"], true);
                     $_SESSION["buffer_alert"] = array("errors" => null , "success" => "Account verified.  Welcome to HeartEx! ");
@@ -301,31 +321,14 @@ $(document).ready(function(e){
                 data: { 'action': 'check_provider_email', 'provider_email': email },
                 dataType: 'json',
                 success: function(response) {
-                    if(response.length) { // If the response is not empty
-                        response = response[0];
-
-                        // Update UI based on the response
-                        let verification_ts         = response['verification_ts'];
-                        let provider_consent_date   = response['provider_consent_date'];
-
-                        // IF ALREADY EXISTS BUT NOT YET VERIFIED
-                        if(!verification_ts && provider_consent_date){
-                            let provider_name_consent   = response['provider_name_consent'];
-                            let provider_specialty      = response['provider_specialty'];
-                            let employer_name           = response['employer_name'];
-                            let record_id               = response['record_id'];
-
-                            let [firstName, ...lastName] = provider_name_consent.split(" ");
-                            lastName = lastName.join(" ");
-
-                            $('input[name="record_id"]').val(record_id);
-                            $('input[name="complete_registration"]').val(true);
-                            $("#provider_fname").val(firstName);
-                            $("#provider_lname").val(lastName);
-
-                            feedbackElement.html('<strong>Notice:</strong> This email belongs to an already consented but unverified provider. Complete this form to activate & verify the account').css('color', 'red');
+                    // The public check only says whether the address is taken (no record or profile data).
+                    if (response && response.exists) {
+                        if (response.pending_verification) {
+                            feedbackElement.html('<strong>Notice:</strong> This email belongs to a consented provider who has not verified yet. Please use the verification link we emailed you to complete your registration.').css('color', 'red');
+                        } else {
+                            feedbackElement.html('<strong>Notice:</strong> This email already has an account. Please log in, or reset your password.').css('color', 'red');
                         }
-                    }else{
+                    } else {
                         feedbackElement.html('<strong>Available:</strong> This email is available for a new account registration.').css('color', 'green');
                     }
                 },
